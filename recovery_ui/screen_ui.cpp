@@ -176,30 +176,57 @@ int TextMenu::DrawHeader(int x, int y) const {
 int TextMenu::DrawItems(int x, int y, int screen_width, bool long_press) const {
   int offset = 0;
 
-  draw_funcs_.SetColor(UIElement::MENU);
   // Do not draw the horizontal rule for wear devices.
   if (!scrollable()) {
     offset += draw_funcs_.DrawHorizontalRule(y + offset) + 4;
+    draw_funcs_.SetColor(UIElement::MENU);
+    for (size_t i = MenuStart(); i < MenuEnd(); ++i) {
+      bool bold = false;
+      if (i == selection()) {
+        draw_funcs_.SetColor(long_press ? UIElement::MENU_SEL_BG_ACTIVE : UIElement::MENU_SEL_BG);
+        int bar_height = char_height_ + 4;
+        draw_funcs_.DrawHighlightBar(0, y + offset - 2, screen_width, bar_height);
+        draw_funcs_.SetColor(UIElement::MENU_SEL_FG);
+        bold = true;
+      }
+      offset += draw_funcs_.DrawTextLine(x, y + offset, TextItem(i), bold);
+      draw_funcs_.SetColor(UIElement::MENU);
+    }
+    offset += draw_funcs_.DrawHorizontalRule(y + offset);
+    return offset;
   }
+
+  const int char_w = gr_sys_font() ? gr_sys_font()->char_width : std::max(8, char_height_ / 2);
+  const int row_pad_y = std::max(8, char_height_ / 2);
+  const int row_height = char_height_ + row_pad_y * 2;
+  const int row_gap = std::max(4, char_height_ / 6);
+  const int bar_x = std::max(16, x - std::max(16, char_w * 2));
+  const int bar_width = std::max(char_w, screen_width - bar_x * 2);
+
+  offset += row_gap * 2;
   for (size_t i = MenuStart(); i < MenuEnd(); ++i) {
     bool bold = false;
     if (i == selection()) {
-      // Draw the highlight bar.
+      // Elevated pill highlight bar with left accent stripe.
       draw_funcs_.SetColor(long_press ? UIElement::MENU_SEL_BG_ACTIVE : UIElement::MENU_SEL_BG);
+      draw_funcs_.DrawHighlightBar(bar_x, y + offset, bar_width, row_height);
 
-      int bar_height = char_height_ + 4;
-      draw_funcs_.DrawHighlightBar(0, y + offset - 2, screen_width, bar_height);
+      draw_funcs_.SetColor(UIElement::INFO);
+      draw_funcs_.DrawHighlightBar(bar_x, y + offset, std::max(4, char_w / 2), row_height);
 
-      // Bold white text for the selected item.
       draw_funcs_.SetColor(UIElement::MENU_SEL_FG);
       bold = true;
+    } else {
+      // Subtle card background for unselected items.
+      gr_color(21, 24, 33, 255);
+      draw_funcs_.DrawHighlightBar(bar_x, y + offset, bar_width, row_height);
+      draw_funcs_.SetColor(UIElement::MENU);
     }
-    offset += draw_funcs_.DrawTextLine(x, y + offset, TextItem(i), bold);
-
-    draw_funcs_.SetColor(UIElement::MENU);
+    draw_funcs_.DrawTextLine(x, y + offset + row_pad_y, TextItem(i), bold);
+    offset += row_height + row_gap;
   }
-  offset += draw_funcs_.DrawHorizontalRule(y + offset);
 
+  offset += row_gap * 2;
   return offset;
 }
 
@@ -504,29 +531,35 @@ void ScreenRecoveryUI::draw_foreground_locked() {
 void ScreenRecoveryUI::SetColor(UIElement e) const {
   switch (e) {
     case UIElement::INFO:
-      gr_color(249, 194, 0, 255);
+      // Lunar silver-cyan accent.
+      gr_color(158, 203, 255, 255);
       break;
     case UIElement::HEADER:
-      gr_color(247, 0, 6, 255);
+      // Refined coral red for warnings/confirmation headers.
+      gr_color(248, 113, 113, 255);
       break;
     case UIElement::MENU:
+      gr_color(226, 232, 240, 255);
+      break;
     case UIElement::MENU_SEL_BG:
-      gr_color(0, 106, 157, 255);
+      // Deep Lunaris blue selection pill.
+      gr_color(37, 99, 235, 255);
       break;
     case UIElement::MENU_SEL_BG_ACTIVE:
-      gr_color(0, 156, 100, 255);
+      // Active/long-press teal accent.
+      gr_color(14, 165, 233, 255);
       break;
     case UIElement::MENU_SEL_FG:
       gr_color(255, 255, 255, 255);
       break;
     case UIElement::LOG:
-      gr_color(196, 196, 196, 255);
+      gr_color(148, 163, 184, 255);
       break;
     case UIElement::TEXT_FILL:
-      gr_color(0, 0, 0, 160);
+      gr_color(8, 9, 12, 200);
       break;
     default:
-      gr_color(255, 255, 255, 255);
+      gr_color(241, 245, 249, 255);
       break;
   }
 }
@@ -623,8 +656,10 @@ void ScreenRecoveryUI::DrawSurface(const GRSurface* surface, int sx, int sy, int
 }
 
 int ScreenRecoveryUI::DrawHorizontalRule(int y) const {
-  gr_fill(0, y + 4, ScreenWidth(), y + 6);
-  return 8;
+  const int pad_x = std::max(margin_width_ + kMenuIndent, ScreenWidth() / 18);
+  gr_color(38, 44, 59, 255);
+  gr_fill(pad_x, y + 6, ScreenWidth() - pad_x, y + 8);
+  return 14;
 }
 
 void ScreenRecoveryUI::DrawHighlightBar(int x, int y, int width, int height) const {
@@ -707,51 +742,96 @@ void ScreenRecoveryUI::draw_screen_locked() {
     return;
   }
 
-  gr_color(0, 0, 0, 255);
+  gr_color(8, 9, 12, 255);
   gr_clear();
 
-  draw_menu_and_text_buffer_locked(GetMenuHelpMessage());
+  draw_menu_and_text_buffer_locked(menu_ ? GetMenuHelpMessage() : std::vector<std::string>{});
 }
 
 // Draws the menu and text buffer on the screen. Should only be called with updateMutex locked.
 void ScreenRecoveryUI::draw_menu_and_text_buffer_locked(
     const std::vector<std::string>& help_message) {
-  int y = margin_height_;
+  const int width = ScreenWidth();
+  const int height = ScreenHeight();
+  const int pad_x = std::max(margin_width_ + kMenuIndent, width / 18);
+  const int content_x = pad_x + std::max(12, char_width_);
+  int y = margin_height_ + std::max(char_height_, height / 36);
 
   if (fastbootd_logo_ && fastbootd_logo_enabled_) {
-    // Try to get this centered on screen.
-    auto width = gr_get_width(fastbootd_logo_.get());
-    auto height = gr_get_height(fastbootd_logo_.get());
-    auto centered_x = ScreenWidth() / 2 - width / 2;
-    DrawSurface(fastbootd_logo_.get(), 0, 0, width, height, centered_x, y);
-    y += height;
+    auto logo_w = gr_get_width(fastbootd_logo_.get());
+    auto logo_h = gr_get_height(fastbootd_logo_.get());
+    auto centered_x = width / 2 - logo_w / 2;
+    DrawSurface(fastbootd_logo_.get(), 0, 0, logo_w, logo_h, centered_x, y);
+    y += logo_h + char_height_;
   }
+
+  // Reserve a clean bottom footer strip for navigation hints.
+  const int footer_pad_y = std::max(10, char_height_ / 2);
+  const int footer_lines = static_cast<int>(help_message.size());
+  const int footer_h =
+      footer_lines > 0 ? footer_lines * (char_height_ + 4) + footer_pad_y * 2 : 0;
+  const int footer_top = height - margin_height_ - footer_h;
 
   if (menu_) {
-    int x = margin_width_ + kMenuIndent;
-
-    SetColor(UIElement::INFO);
-
+    // Header zone: title lines centered cleanly.
     for (size_t i = 0; i < title_lines_.size(); i++) {
-      y += DrawTextLine(x, y, title_lines_[i], i == 0);
+      const std::string& line = title_lines_[i];
+      const int text_w = gr_measure(gr_sys_font(), line.c_str());
+      const int tx = std::max(pad_x, (width - text_w) / 2);
+      if (i == 0) {
+        SetColor(UIElement::INFO);
+      } else {
+        SetColor(UIElement::LOG);
+      }
+      y += DrawTextLine(tx, y, line, i == 0);
+      if (i == 0) {
+        y += std::max(4, char_height_ / 4);
+      }
     }
 
-    y += DrawTextLines(x, y, help_message);
+    y += std::max(8, char_height_ / 2);
+    y += DrawHorizontalRule(y);
+    y += std::max(10, char_height_ / 2);
 
-    y += menu_->DrawHeader(x, y);
-    y += menu_->DrawItems(x, y, ScreenWidth(), IsLongPress());
+    // Optional menu header (e.g., wipe confirmation or submenu title).
+    y += menu_->DrawHeader(content_x, y);
+
+    // Menu items with roomy pill styling spanning the content width.
+    y += menu_->DrawItems(content_x, y, width, IsLongPress());
   }
 
-  // Display from the bottom up, until we hit the top of the screen, the bottom of the menu, or
-  // we've displayed the entire text buffer.
-  SetColor(UIElement::LOG);
-  int row = text_row_;
-  size_t count = 0;
-  for (int ty = ScreenHeight() - margin_height_ - char_height_; ty >= y && count < text_rows_;
-       ty -= char_height_, ++count) {
-    DrawTextLine(margin_width_, ty, text_[row], false);
-    --row;
-    if (row < 0) row = text_rows_ - 1;
+  // Bottom console zone for recovery log output (above the footer bar).
+  const int log_bottom = footer_top - std::max(8, char_height_ / 2);
+  const int log_top_limit = y + std::max(8, char_height_ / 2);
+  if (log_bottom >= log_top_limit) {
+    gr_color(38, 44, 59, 255);
+    gr_fill(pad_x, y + 4, width - pad_x, y + 6);
+
+    SetColor(UIElement::LOG);
+    int row = text_row_;
+    size_t count = 0;
+    for (int ty = log_bottom - char_height_; ty >= log_top_limit && count < text_rows_;
+         ty -= (char_height_ + 2), ++count) {
+      DrawTextLine(pad_x, ty, text_[row], false);
+      --row;
+      if (row < 0) row = text_rows_ - 1;
+    }
+  }
+
+  // Elevated bottom footer strip pinned to the bottom of the screen.
+  if (footer_h > 0) {
+    gr_color(17, 20, 28, 255);
+    gr_fill(0, footer_top, width, height);
+    gr_color(38, 44, 59, 255);
+    gr_fill(0, footer_top, width, footer_top + 2);
+
+    int fy = footer_top + footer_pad_y;
+    SetColor(UIElement::INFO);
+    for (const auto& line : help_message) {
+      const int text_w = gr_measure(gr_sys_font(), line.c_str());
+      const int fx = std::max(pad_x, (width - text_w) / 2);
+      fy += DrawTextLine(fx, fy, line, false);
+    }
   }
 }
 
