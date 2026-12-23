@@ -30,6 +30,7 @@ on init
     mkdir /cache
     mkdir /sideload
     mkdir /mnt/system
+    mkdir /dev/fscklogs 0770 root system
     mount tmpfs tmpfs /tmp
 
     chown root shell /tmp
